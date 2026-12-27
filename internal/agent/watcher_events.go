@@ -178,14 +178,20 @@ func watchEventsInNamespace(ctx context.Context, namespace string, watchSince ti
 		return err
 	}
 
-	watchFunc := func(_ metav1.ListOptions) (watch.Interface, error) {
-		opts := metav1.ListOptions{
-			Watch: true,
-		}
-		return clientset.CoreV1().Events(namespace).Watch(ctx, opts)
+	// Start from the collection's current resourceVersion and pass through
+	// the one the RetryWatcher resumes from on each reconnect. A watch with
+	// no resourceVersion makes the API server replay every stored Event as
+	// ADDED, so each reconnect would report every Event of the last hour again.
+	// One item is enough: only the list's resourceVersion is used.
+	events, err := clientset.CoreV1().Events(namespace).List(ctx, metav1.ListOptions{Limit: 1})
+	if err != nil {
+		return err
+	}
+	watchFunc := func(options metav1.ListOptions) (watch.Interface, error) {
+		return clientset.CoreV1().Events(namespace).Watch(ctx, options)
 	}
 	logger.Debug().Msg("Getting the event watcher")
-	retryWatcher, err := toolsWatch.NewRetryWatcherWithContext(ctx, "1", &cache.ListWatch{WatchFunc: watchFunc})
+	retryWatcher, err := toolsWatch.NewRetryWatcherWithContext(ctx, events.ResourceVersion, &cache.ListWatch{WatchFunc: watchFunc})
 	if err != nil {
 		return err
 	}
